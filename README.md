@@ -1395,6 +1395,14 @@ Daily-Auto/
 
 </details>
 
+## 版本适配更新记录
+
+用于记录 Daily-Auto 版本对 WorkBuddy、TRAE CN 和 Qoder CN 各版本的适配情况。
+
+| Daily-Auto 版本 | WorkBuddy 版本 | TRAE CN 版本 | Qoder CN 版本 |
+| --- | --- | --- | --- |
+| 待确认 | 待确认 | 待确认 | 待确认 |
+
 ## 欢迎贡献
 
 欢迎通过 [Issue](https://github.com/gdemoni/workbuddy-Auto/issues/new/choose) 和 [Pull Request](https://github.com/gdemoni/workbuddy-Auto/compare) 参与维护。
