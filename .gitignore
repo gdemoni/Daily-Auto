@@ -2,7 +2,9 @@
 __pycache__/
 *.pyc
 WORKBUDDY_ACCESS_TOKEN.txt
+WORKBUDDY_AI_ACCESS_TOKEN.txt
 wb_refresh_tokens.json
+wb_ai_refresh_tokens.json
 
 credit-report.json
 

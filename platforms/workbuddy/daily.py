@@ -94,7 +94,7 @@ try:
 except Exception:
     pass
 
-BASE = "https://www.workbuddy.cn"
+BASE = os.environ.get("WORKBUDDY_BASE_URL", "https://www.workbuddy.cn").rstrip("/")
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) WorkBuddy/5.5.4 Chrome/138.0.7204.251 Electron/37.10.3 Safari/537.36"
 QQ_TPL = "cb_y5Dy46tPQGGWtueMxXbe"          # 企鹅教师助手模板
 
@@ -178,9 +178,23 @@ INFO_BACKUP = os.path.join(os.path.expanduser("~"), "AppData", "Local", "CodeBud
 
 # ---------- 账号 ----------
 # ---------- Token 自动续期（内联实现，无需外部文件） ----------
-REFRESH_URL = "https://copilot.tencent.com/v2/plugin/auth/token/refresh"
-REFRESH_STORE = os.path.join(str(Path(__file__).resolve().parents[2]), "wb_refresh_tokens.json")
-TOKEN_FILE = os.path.join(str(Path(__file__).resolve().parents[2]), "WORKBUDDY_ACCESS_TOKEN.txt")
+REFRESH_URL = os.environ.get("WORKBUDDY_REFRESH_URL") or (
+    "https://copilot.tencent.com/v2/plugin/auth/token/refresh"
+    if BASE == "https://www.workbuddy.cn" else BASE + "/v2/plugin/auth/token/refresh"
+)
+_REPO_ROOT = str(Path(__file__).resolve().parents[2])
+
+
+def _repo_file(env_name, default_name):
+    """数据文件路径：环境变量可覆盖，相对路径按仓库根目录解析。"""
+    value = os.environ.get(env_name, "").strip()
+    if not value:
+        return os.path.join(_REPO_ROOT, default_name)
+    return value if os.path.isabs(value) else os.path.join(_REPO_ROOT, value)
+
+
+REFRESH_STORE = _repo_file("WORKBUDDY_REFRESH_STORE", "wb_refresh_tokens.json")
+TOKEN_FILE = _repo_file("WORKBUDDY_TOKEN_FILE", "WORKBUDDY_ACCESS_TOKEN.txt")
 
 
 
@@ -237,7 +251,7 @@ def _bootstrap_store():
         store[key] = {"refresh_token": rt, "access_token": at}
     if store:
         save_refresh_store(store)
-        print("📝 已自动生成 wb_refresh_tokens.json（%d 个账号）" % len(store))
+        print("📝 已自动生成 %s（%d 个账号）" % (os.path.basename(REFRESH_STORE), len(store)))
 
 
 def jwt_user(tok):
@@ -1825,8 +1839,8 @@ def main():
         if updated:
             print("✅ 共续期 %d 个账号: %s" % (len(updated), ", ".join(updated.keys())))
         else:
-            print("⚠️ 无账号续期（检查 wb_refresh_tokens.json 是否存在）")
-        print("📄 WORKBUDDY_ACCESS_TOKEN.txt 已同步更新")
+            print("⚠️ 无账号续期（检查 %s 是否存在）" % os.path.basename(REFRESH_STORE))
+        print("📄 %s 已同步更新" % os.path.basename(TOKEN_FILE))
         return
     print("╔════════════════════════════════════════╗")
     print("║ 🌱 WorkBuddy 全能脚本                  ║")

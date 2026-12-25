@@ -22,6 +22,7 @@
 | 平台 | 状态 | 支持功能 | 免费额度与活动福利 | 快速部署 |
 | --- | :---: | --- | --- | --- |
 | WorkBuddy | ✅ 已支持 | 每日自动签到、成长中心任务自动完成（旅行、盲盒、任务领奖）、奖励领取、积分统计、多账号 | 体验版每月基础 **500 积分**，另有每日签到奖励及成长中心任务奖励；具体数额以客户端为准。[额度说明](https://www.workbuddy.cn/pricing/) | [部署教程](#workbuddy-快速部署) |
+| WorkBuddy AI（国际版） | ✅ 已支持 | 每日自动签到、连登兑换、奖励领取、积分统计、多账号 | 国际版账号与国内版相互独立，积分与活动以客户端为准 | [部署教程](#workbuddy-ai国际版-快速部署) |
 | Qoder CN | ✅ 已支持 | 每日自动签到领取 **100 Credits**、多账号、凭证续期 | 每日 **100 通用积分（Credits）**，北京时间 10:00 刷新，奖励有效期 30 天。2026 年 11 月 19 日起免费体验版不再参与，符合资格的试用、付费或会员卡用户可领取。[活动规则](https://docs.qoder.cn/zh/events/100credits)<br>🎁 额外活动福利：**10 元超市卡、18 元外卖免费券**，按活动要求完成累计 3 天与 Qoder 对话、创建自动化任务等即可参与领取（需手动完成，暂未纳入自动化；以活动页面为准）。 | [部署教程](#qoder-cn-快速部署) |
 | TRAE CN | ✅ 已支持 | 每日自动签到、多账号、凭证续期 | 据官方社区支持说明，免费用户每日 **100 积分**，付费用户 200 积分，有效期 31 个自然日；以客户端为准。[规则说明](https://forum.trae.cn/t/topic/610867) · [活动入口](https://www.trae.cn/events/code-fission) | [部署教程](#trae-cn-快速部署) |
 | 华为云码道 | ✅ 已支持 | 每日自动签到领取积分、多账号、长期 AK/SK 鉴权 | 体验/轻享版每日 **50 积分**，畅享/优享版 100 积分，尊享版 150 积分；当日有效，当前活动至 2026 年 12 月 31 日。[活动规则](https://support.huaweicloud.com/offers-codeartsagent/codeartsagent_offers_0004.html) | [部署教程](#华为云码道-快速部署) |
@@ -758,6 +759,340 @@ process.stdin.on('end', () => {
 
 </details>
 
+#### WorkBuddy AI（国际版）快速部署
+
+<details>
+<summary>🌍 WorkBuddy AI（点击展开）</summary>
+
+**1. 获取 Token**
+
+先安装并登录 WorkBuddy AI（国际版）。国际版与国内版账号体系相互独立，认证文件位于：
+
+- Windows：`%USERPROFILE%\.workbuddy-ai\auth\workbuddy-desktop-ai.info`
+- macOS：`~/.workbuddy-ai/auth/workbuddy-desktop-ai.info`
+
+命令只读取本机认证文件，借用国际版客户端运行时解密 `accessToken` / `refreshToken`，不修改客户端登录状态。首次配置输出一行 `账号标识:AT:RT`（账号标识取 AT 中的 `preferred_username`，退回 `sub`），完整复制填入第 3 步的 `WORKBUDDY_AI_REFRESH_TOKEN`。
+
+<details>
+<summary><strong>🍎 macOS 获取命令（首次配置）</strong></summary>
+
+打开终端（需 Python 3）。
+
+```bash
+python3 - <<'PY'
+import base64
+import json
+import os
+import plistlib
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+def fail(msg):
+    sys.exit("提取失败：" + msg)
+
+paths = [
+    Path.home() / ".workbuddy-ai/auth/workbuddy-desktop-ai.info",
+    Path.home() / "Library/Application Support/CodeBuddyExtension/Data/Public/auth/workbuddy-desktop-ai.info",
+]
+path = next((p for p in paths if p.is_file()), None)
+if path is None:
+    fail("找不到认证文件，请先登录 WorkBuddy AI。")
+try:
+    data = json.loads(path.read_text(encoding="utf-8"))
+except Exception:
+    fail("无法读取认证文件，请先登录 WorkBuddy AI。")
+auth = data.get("auth") or {}
+values = {}
+for field in ("accessToken", "refreshToken"):
+    top = data.get(field)
+    values[field] = top if isinstance(top, str) and top else auth.get(field)
+    if values[field] is None:
+        fail("认证文件缺少 " + field)
+
+js = r"""
+const crypto = require('crypto');
+let input = '';
+process.stdin.setEncoding('utf8');
+process.stdin.on('data', s => input += s);
+process.stdin.on('end', () => {
+  let key;
+  try {
+    function decrypt(v) {
+      if (typeof v === 'string') return v;
+      if (!v || v.$wbEncrypted !== 1) throw Error('UNSUPPORTED_FORMAT');
+      const e = JSON.parse(Buffer.from(v.envelope,'base64').toString('utf8'));
+      if (e.suite !== 1) throw Error('UNSUPPORTED_SUITE');
+      if (!key) {
+        const p = JSON.parse(process._linkedBinding('electron_browser_workbuddy_storage').loggerGet());
+        if (p.version !== 1 || typeof p.atRestSecretKey !== 'string')
+          throw Error('RUNTIME_UNAVAILABLE');
+        key = crypto.createHash('sha256').update(p.atRestSecretKey,'utf8').digest();
+      }
+      if (crypto.createHash('sha256').update(key).digest('hex').slice(0,16) !== e.keyId)
+        throw Error('KEY_MISMATCH');
+      function lp(s) {
+        const b = Buffer.from(s,'utf8'), n = Buffer.alloc(4);
+        n.writeUInt32BE(b.length);
+        return Buffer.concat([n,b]);
+      }
+      const aad = Buffer.concat([
+        Buffer.from('WB-AAD\0','ascii'), Buffer.from([1]),
+        lp('WBEV1'), lp('sym-v1'), Buffer.from([0,0,0,1]),
+        lp(e.keyId), Buffer.from([2,0,0])
+      ]);
+      const c = crypto.createDecipheriv('aes-256-gcm',key,Buffer.from(e.nonce,'base64'),{authTagLength:16});
+      c.setAAD(aad);
+      c.setAuthTag(Buffer.from(e.authTag,'base64'));
+      const plain = Buffer.concat([c.update(Buffer.from(e.ciphertext,'base64')),c.final()]);
+      try { return plain.toString('utf8'); }
+      finally { plain.fill(0); }
+    }
+    const result = {};
+    for (const [k,v] of Object.entries(JSON.parse(input))) result[k] = decrypt(v);
+    process.stdout.write(JSON.stringify({ok:true,result}));
+  } catch (e) {
+    const allowed = ['UNSUPPORTED_FORMAT','UNSUPPORTED_SUITE','RUNTIME_UNAVAILABLE','KEY_MISMATCH'];
+    process.stdout.write(JSON.stringify({
+      ok:false,error:allowed.includes(e.message) ? e.message : 'DECRYPT_FAILED'
+    }));
+  } finally {
+    if (key) key.fill(0);
+  }
+});
+"""
+
+if any(not isinstance(v, str) for v in values.values()):
+    executables = []
+    override = os.environ.get("WORKBUDDY_AI_EXE")
+    if override:
+        executables.append(Path(override).expanduser())
+    else:
+        for root in (Path("/Applications"), Path.home() / "Applications"):
+            for bundle in root.glob("*.app"):
+                if "workbuddy" not in bundle.name.lower():
+                    continue
+                try:
+                    with (bundle / "Contents/Info.plist").open("rb") as f:
+                        name = plistlib.load(f)["CFBundleExecutable"]
+                    if Path(name).name == name:
+                        executables.append(bundle / "Contents/MacOS" / name)
+                except Exception:
+                    pass
+    executables = [p for p in executables if p.is_file()]
+    if not executables:
+        fail("未找到 WorkBuddy AI 客户端。")
+    env = os.environ.copy()
+    env["ELECTRON_RUN_AS_NODE"] = "1"
+    errors = []
+    for exe in executables:
+        try:
+            proc = subprocess.run(
+                [str(exe), "-e", js], input=json.dumps(values),
+                text=True, capture_output=True, env=env, timeout=20
+            )
+            result = json.loads(proc.stdout)
+            if result.get("ok"):
+                values = result["result"]
+                break
+            errors.append(result.get("error", "UNKNOWN"))
+        except subprocess.TimeoutExpired:
+            errors.append("TIMEOUT")
+        except Exception:
+            errors.append("RUNTIME_UNAVAILABLE")
+    else:
+        fail("解密未成功：" + ", ".join(errors))
+
+def normalize(v):
+    if not isinstance(v, str):
+        return ""
+    v = v.strip()
+    for _ in range(2):
+        try:
+            decoded = json.loads(v)
+        except (ValueError, TypeError):
+            break
+        if not isinstance(decoded, str):
+            break
+        v = decoded.strip()
+    return v
+
+at = normalize(values["accessToken"])
+rt = normalize(values["refreshToken"])
+for name, value in (("AT", at), ("RT", rt)):
+    if not re.fullmatch(r"[A-Za-z0-9._~+/-]+=*", value):
+        fail(name + " 为空或格式异常，未输出凭据。")
+
+part = at.split(".")[1]
+part += "=" * (-len(part) % 4)
+claims = json.loads(base64.urlsafe_b64decode(part))
+label = str(claims.get("preferred_username") or claims.get("sub") or "")
+if not label:
+    fail("无法从 AT 解析账号标识。")
+print(f"{label}:{at}:{rt}")
+PY
+```
+
+</details>
+
+<details>
+<summary><strong>🪟 Windows 获取命令（首次配置）</strong></summary>
+
+打开 PowerShell（不是 CMD）。
+
+```powershell
+$ErrorActionPreference = "Stop"
+try {
+    # 1. 定位国际版 Electron 主程序 WorkBuddyAI-app.exe（不是外层启动器 WorkBuddyAI.exe）
+    $exe = $null
+    if ($env:WORKBUDDY_AI_EXE -and (Test-Path -LiteralPath $env:WORKBUDDY_AI_EXE -PathType Leaf)) {
+        $exe = $env:WORKBUDDY_AI_EXE
+    }
+    if (-not $exe) {
+        $roots = @()
+        foreach ($hive in @(
+            "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*"
+            "HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*"
+            "HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*"
+        )) {
+            foreach ($app in (Get-ItemProperty $hive -ErrorAction SilentlyContinue)) {
+                if ($app.DisplayName -notlike "*WorkBuddy*") { continue }
+                if ($app.DisplayIcon) {
+                    $icon = ([string]$app.DisplayIcon -replace ',\s*-?\d+\s*$', '').Trim().Trim('"')
+                    if ($icon) { $roots += (Split-Path -Parent $icon) }
+                }
+                if ($app.InstallLocation) { $roots += $app.InstallLocation }
+            }
+        }
+        $roots += @(
+            "$env:LOCALAPPDATA\Programs\WorkBuddyAI"
+            "$env:LOCALAPPDATA\WorkBuddyAI"
+            "$env:ProgramFiles\WorkBuddyAI"
+            "${env:ProgramFiles(x86)}\WorkBuddyAI"
+        )
+        foreach ($root in ($roots | Where-Object { $_ } | Select-Object -Unique)) {
+            $vdir = Join-Path $root "versions"
+            if (-not (Test-Path -LiteralPath $vdir)) { continue }
+            $cand = Get-ChildItem -LiteralPath $vdir -Directory -ErrorAction SilentlyContinue |
+                Where-Object { $_.Name -notlike ".*" } |
+                Sort-Object { try { [version]$_.Name } catch { [version]'0.0.0' } } -Descending |
+                ForEach-Object { Join-Path $_.FullName "WorkBuddyAI-app.exe" } |
+                Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } |
+                Select-Object -First 1
+            if ($cand) { $exe = $cand; break }
+        }
+    }
+    if (-not $exe) { throw '找不到 WorkBuddyAI-app.exe，请先登录并运行 WorkBuddy AI，或设置 $env:WORKBUDDY_AI_EXE' }
+
+    # 2. 读取认证文件
+    $info = Join-Path $env:USERPROFILE ".workbuddy-ai\auth\workbuddy-desktop-ai.info"
+    if (-not (Test-Path -LiteralPath $info)) { throw "找不到认证文件，请先登录 WorkBuddy AI" }
+    $raw = Get-Content -LiteralPath $info -Raw -Encoding UTF8
+
+    # 3. 借用客户端运行时解出 at/rt（与国内版相同的加密格式）
+    $js = @'
+const crypto = require('crypto');
+let input = '';
+process.stdin.setEncoding('utf8');
+process.stdin.on('data', s => input += s);
+process.stdin.on('end', () => {
+  let key;
+  function lp(s) { const b = Buffer.from(s, 'utf8'), n = Buffer.alloc(4); n.writeUInt32BE(b.length); return Buffer.concat([n, b]); }
+  function dec(v) {
+    if (typeof v === 'string') return v;
+    if (!v || v.$wbEncrypted !== 1) throw Error('UNSUPPORTED_FORMAT');
+    const e = JSON.parse(Buffer.from(v.envelope, 'base64').toString('utf8'));
+    if (e.suite !== 1) throw Error('UNSUPPORTED_SUITE');
+    if (!key) {
+      const p = JSON.parse(process._linkedBinding('electron_browser_workbuddy_storage').loggerGet());
+      if (p.version !== 1 || typeof p.atRestSecretKey !== 'string') throw Error('RUNTIME_UNAVAILABLE');
+      key = crypto.createHash('sha256').update(p.atRestSecretKey, 'utf8').digest();
+    }
+    if (crypto.createHash('sha256').update(key).digest('hex').slice(0, 16) !== e.keyId) throw Error('KEY_MISMATCH');
+    const aad = Buffer.concat([
+      Buffer.from('WB-AAD\0', 'ascii'), Buffer.from([1]),
+      lp('WBEV1'), lp('sym-v1'), Buffer.from([0, 0, 0, 1]),
+      lp(e.keyId), Buffer.from([2, 0, 0])
+    ]);
+    const c = crypto.createDecipheriv('aes-256-gcm', key, Buffer.from(e.nonce, 'base64'), { authTagLength: 16 });
+    c.setAAD(aad);
+    c.setAuthTag(Buffer.from(e.authTag, 'base64'));
+    const pl = Buffer.concat([c.update(Buffer.from(e.ciphertext, 'base64')), c.final()]);
+    try { return pl.toString('utf8'); } finally { pl.fill(0); }
+  }
+  try {
+    const d = JSON.parse(input);
+    const pick = n => { let v = d[n]; if (v == null && d.auth) v = d.auth[n]; return v; };
+    process.stdout.write(JSON.stringify({ ok: true, at: dec(pick('accessToken')), rt: dec(pick('refreshToken')) }));
+  } catch (e) {
+    process.stdout.write(JSON.stringify({ ok: false, error: e.message }));
+  } finally { if (key) key.fill(0); }
+});
+'@
+
+    $jsFile = [IO.Path]::Combine([IO.Path]::GetTempPath(), "wb_ai_dec_" + [guid]::NewGuid().ToString("N") + ".js")
+    [IO.File]::WriteAllText($jsFile, $js, (New-Object Text.UTF8Encoding($false)))
+    try {
+        $psi = New-Object System.Diagnostics.ProcessStartInfo
+        $psi.FileName = $exe
+        $psi.Arguments = '"' + $jsFile + '"'
+        $psi.UseShellExecute = $false
+        $psi.CreateNoWindow = $true
+        $psi.RedirectStandardInput = $true
+        $psi.RedirectStandardOutput = $true
+        $psi.RedirectStandardError = $true
+        $env:ELECTRON_RUN_AS_NODE = "1"
+        try {
+            $proc = [System.Diagnostics.Process]::Start($psi)
+            $outTask = $proc.StandardOutput.ReadToEndAsync()
+            $proc.StandardInput.Write($raw)
+            $proc.StandardInput.Close()
+            if (-not $proc.WaitForExit(20000)) { $proc.Kill(); throw "解密超时" }
+            $reply = $outTask.GetAwaiter().GetResult() | ConvertFrom-Json
+        } finally {
+            Remove-Item Env:\ELECTRON_RUN_AS_NODE -ErrorAction SilentlyContinue
+        }
+    } finally {
+        Remove-Item -LiteralPath $jsFile -Force -ErrorAction SilentlyContinue
+    }
+    if (-not $reply.ok) { throw "解密失败：" + $reply.error }
+
+    # 4. 清洗并校验，账号标识取 AT 中的 preferred_username（退回 sub）
+    $tokens = @{}
+    foreach ($pair in @(@('accessToken', $reply.at), @('refreshToken', $reply.rt))) {
+        $name = $pair[0]; $v = ([string]$pair[1]).Trim()
+        for ($i = 0; $i -lt 2; $i++) {
+            try { $d = ConvertFrom-Json -InputObject $v -ErrorAction Stop; if ($d -isnot [string]) { break }; $v = $d.Trim() } catch { break }
+        }
+        if (-not $v -or $v -cnotmatch '^[A-Za-z0-9._~+/-]+=*$') { throw "$name 为空或格式异常" }
+        $tokens[$name] = $v
+    }
+    $part = $tokens["accessToken"].Split(".")[1].Replace("-", "+").Replace("_", "/")
+    $part += "=" * ((4 - $part.Length % 4) % 4)
+    $claims = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($part)) | ConvertFrom-Json
+    $label = if ($claims.preferred_username) { [string]$claims.preferred_username } else { [string]$claims.sub }
+    if (-not $label) { throw "无法从 AT 解析账号标识" }
+
+    $text = "{0}:{1}:{2}" -f $label, $tokens["accessToken"], $tokens["refreshToken"]
+    Write-Output $text
+    try {
+        Set-Clipboard -Value $text -ErrorAction Stop
+        Write-Host "已复制到剪贴板，可直接粘贴到 GitHub Secret" -ForegroundColor Green
+    } catch {
+        Write-Host "自动复制失败，请手动复制上面的输出" -ForegroundColor Yellow
+    }
+} catch {
+    Write-Host ("提取失败：" + $_.Exception.Message) -ForegroundColor Red
+}
+```
+
+</details>
+
+**后续维护：** 首次运行后，后续添加多个账号或更新 Token，只需编辑自己私有仓库根目录的 `wb_ai_refresh_tokens.json`，按账号标识合并新的 `refresh_token` / `access_token`，不必重新配置 Secret。
+
+</details>
+
 #### Qoder CN 快速部署
 
 <details>
@@ -1287,6 +1622,7 @@ JSON 格式示例（单账号保留一个对象）：
 | 平台 | Name | Secret |
 | --- | --- | --- |
 | WorkBuddy | `WORKBUDDY_REFRESH_TOKEN` | 首次配置输出的 `手机号:AT:RT` |
+| WorkBuddy AI（国际版） | `WORKBUDDY_AI_REFRESH_TOKEN` | 首次配置输出的 `账号标识:AT:RT` |
 | Qoder CN | `QODER_REFRESH_TOKEN` | 首次配置输出的完整一行 |
 | TRAE CN | `TRAE_ACCOUNTS` | 首次配置输出的 `UID:AT:RT:DeviceID:ReqSource` |
 | 华为云码道 | `CODEARTS_ACCOUNTS` | JSON 数组，格式见下方示例 |
@@ -1337,6 +1673,7 @@ Settings
 | 平台 | 建议运行时间 |
 | --- | --- |
 | WorkBuddy | 07:00、12:00、18:00、23:30 |
+| WorkBuddy AI（国际版） | 07:00、12:00、23:30 |
 | Qoder CN | 08:05、20:05 |
 | TRAE CN | 08:10、20:10 |
 | 华为云码道 | 08:15、20:15 |
@@ -1359,7 +1696,7 @@ flowchart TD
     G --> H
 ```
 
-WorkBuddy、Qoder CN、TRAE CN 按各自授权规则维护凭证；码道使用正式签发的长期 AK/SK。所有平台独立运行。
+WorkBuddy（含国际版 WorkBuddy AI，共用 `platforms/workbuddy/` 代码并通过环境变量切换站点）、Qoder CN、TRAE CN 按各自授权规则维护凭证；码道使用正式签发的长期 AK/SK。所有平台独立运行。
 
 </details>
 
