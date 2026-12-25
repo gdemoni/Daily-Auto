@@ -1,9 +1,10 @@
 """Credit-only automation. Remote task text is data, never executable code."""
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
+import os
 import uuid
 
-BASE = "https://www.workbuddy.cn"
+BASE = os.environ.get("WORKBUDDY_BASE_URL", "https://www.workbuddy.cn").rstrip("/")
 BEIJING = timezone(timedelta(hours=8))
 
 
@@ -60,7 +61,8 @@ def balance(session):
         for package in packages:
             if not isinstance(package, dict):
                 raise ValueError("invalid package")
-            if package.get("CapacityUnit", "credits") != "credits":
+            # 国内版返回 credits，国际版同时出现 credit 与 credits，两者都是积分
+            if package.get("CapacityUnit", "credits") not in ("credit", "credits"):
                 continue
             row = {}
             for field, key in (("CycleRemainCapacity", "remaining"), ("CycleTotalCapacity", "total"), ("CycleUsedCapacity", "used")):
@@ -81,6 +83,12 @@ def task_list(session):
         raise ValueError("invalid task list")
     seen = set()
     for task in tasks:
+        if isinstance(task, dict):
+            # 国际版任务使用 code/status 字段，统一成国内版的 task_code/accept_status
+            if "task_code" not in task and isinstance(task.get("code"), str):
+                task["task_code"] = task["code"]
+            if "accept_status" not in task and isinstance(task.get("status"), str):
+                task["accept_status"] = task["status"]
         code = task.get("task_code") if isinstance(task, dict) else None
         if not isinstance(code, str) or not code or len(code) > 100 or not code[0].isalnum() or any(not (c.isascii() and (c.isalnum() or c in "_.-")) for c in code) or code in seen:
             raise ValueError("invalid or duplicate task code")
