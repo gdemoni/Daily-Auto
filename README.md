@@ -26,9 +26,11 @@
 | Qoder CN | ✅ 已支持 | 每日自动签到领取 **100 Credits**、多账号、凭证续期 | 每日 **100 通用积分（Credits）**，北京时间 10:00 刷新，奖励有效期 30 天。2026 年 11 月 19 日起免费体验版不再参与，符合资格的试用、付费或会员卡用户可领取。[活动规则](https://docs.qoder.cn/zh/events/100credits)<br>🎁 额外活动福利：**10 元超市卡、18 元外卖免费券**，按活动要求完成累计 3 天与 Qoder 对话、创建自动化任务等即可参与领取（需手动完成，暂未纳入自动化；以活动页面为准）。 | [部署教程](#qoder-cn-快速部署) |
 | TRAE CN | ✅ 已支持 | 每日自动签到、多账号、凭证续期 | 据官方社区支持说明，免费用户每日 **100 积分**，付费用户 200 积分，有效期 31 个自然日；以客户端为准。[规则说明](https://forum.trae.cn/t/topic/610867) · [活动入口](https://www.trae.cn/events/code-fission) | [部署教程](#trae-cn-快速部署) |
 | 华为云码道 | ✅ 已支持 | 每日自动签到领取积分、多账号、长期 AK/SK 鉴权 | 体验/轻享版每日 **50 积分**，畅享/优享版 100 积分，尊享版 150 积分；当日有效，当前活动至 2026 年 12 月 31 日。[活动规则](https://support.huaweicloud.com/offers-codeartsagent/codeartsagent_offers_0004.html) | [部署教程](#华为云码道-快速部署) |
-|  |  |  |  | |
+| MiniMax Code | ✅ 已支持 | 每日自动签到、多账号、OAuth 凭证自动续期 | 每日签到积分奖励（实测签到面板当日 400 积分，以账号实际为准）；访问令牌约半天有效，到期前或接口返回 401/403 时用 refresh_token 自动续期。[接口站点](https://agent.minimax.cn/) | [部署教程](#minimax-code-快速部署) |
+| Loomy | ✅ 已支持 | 每日赠送额度初始化、多账号 | 每日首次调用 `POST /points/first-login` 初始化当日赠送额度（实测 `dailyQuota` 为 5000）；凭据无 refresh_token，过期后需重新登录。[接口站点](https://loomyad.xunfei.cn/) | [部署教程](#loomy-快速部署) |
+| 秒悟（meoo-web） | ✅ 已支持 | 每日登录奖励、多账号、Cookie 登录态 | 秒悟没有签到接口；每日首次携带登录态访问 `GET /api/v1/user/me` 时由服务端发放登录奖励，脚本读取 `entitlementInit` 确认发放结果。[官网](https://meoo.com/) | [部署教程](#秒悟-meoo-web-快速部署) |
 
-> 规则更新于 2026-12-11，奖励与参与资格以对应平台最新活动为准。各平台配置教程见下方「快速部署」。
+> 规则更新于 2026-12-27，奖励与参与资格以对应平台最新活动为准。各平台配置教程见下方「快速部署」。
 
 ## 💡 欢迎推荐更多应用
 
@@ -1962,6 +1964,8 @@ if __name__ == "__main__":
 
 </details>
 
+> **TRAE CN 限流重试说明**：签到遇到 `9074` / `9095` 活动限流或网络瞬态异常时会自动退避重试，并在领取后轮询确认签到状态；多账号共享一个总等待预算并公平分配剩余额度，避免单账号耗尽整轮超时。默认参数适配工作流 `timeout-minutes: 30`（`TRAE_RETRY_BUDGET_SEC` 默认预算内运行）；如需调整可在工作流环境变量中覆盖 `TRAE_MAX_ATTEMPTS`、`TRAE_RETRY_BASE_SEC`、`TRAE_RETRY_MAX_WAIT_SEC`、`TRAE_RETRY_JITTER`、`TRAE_RETRY_BUDGET_SEC`；启动抖动 `TRAE_RUN_JITTER_SEC` 与账号间错峰 `TRAE_ACCOUNT_STAGGER_MIN_SEC` / `TRAE_ACCOUNT_STAGGER_MAX_SEC` 默认为 `0`（保持原有启动时机，开启后计入总预算）。
+
 #### 华为云码道 快速部署
 
 <details>
@@ -1986,6 +1990,83 @@ JSON 格式示例（单账号保留一个对象）：
 
 **后续维护：** 新增账号或更换密钥时更新 `CODEARTS_ACCOUNTS`，不要提交真实密钥文件。
 
+
+**可选：OAuth 临时凭据（dsh-get-it-for-free 插件）**
+
+插件登录的码道账号使用 STS 临时凭据，字段为 `access_key_id`、`secret_access_key`、`security_token`、`expires_at`、`refresh_token`、`code_verifier`、`dpop_private_key_jwk`（可附 `name` 备注）。把插件 `CODEARTS_ACCOUNT_*` 的完整 JSON 按数组放入 `CODEARTS_ACCOUNTS` 即可，脚本会自动识别：请求按华为云签名规范携带 `x-security-token`；临时凭据到期前 30 分钟（或网关返回 `APIG.0602 expired`）时，用 `refresh_token` + `code_verifier` + DPoP（ES256）向 `https://sts.cn-north-4.myhuaweicloud.com/v1/oauth2/tokens` 续期，并把新凭据提交回私有仓库的 `codearts_refresh_tokens.json`。工作流需 `contents: write` 权限；`workflow_dispatch` 的 `force_refresh` 输入可强制续期一次。长期 AK/SK 写法继续兼容。
+
+> STS 的 refresh_token 会随续期轮换且旧值立即失效：同一账号只在一处续期，并确保工作流能成功回写状态文件。
+</details>
+
+#### MiniMax Code 快速部署
+
+<details>
+<summary>🐋 MiniMax Code（点击展开）</summary>
+
+**1. 获取凭据**
+
+在官方客户端登录 MiniMax Code 账号。脚本使用该账号的 OAuth 设备令牌，`MINIMAX_ACCOUNTS` 为 JSON 数组：
+
+```json
+[
+  {
+    "access_token": "账号1的access_token",
+    "refresh_token": "账号1的refresh_token",
+    "token_type": "Bearer",
+    "expires_at": "毫秒时间戳",
+    "scope": "agent.default"
+  }
+]
+```
+
+> 字段与 dsh-get-it-for-free 插件保存的登录凭据（`MINIMAX_ACCOUNT_*`）一致，请使用本人账号的实际值。
+
+**2. 工作流与续期**
+
+`MiniMax Daily`（`.github/workflows/minimax.yml`）每天北京时间 08:05、20:05 运行。访问令牌到期前 1 小时内或接口返回 401/403 时，脚本用 `refresh_token` 通过 `POST https://account.minimax.cn/oauth2/token` 续期，并把新令牌提交回私有仓库的 `minimax_refresh_tokens.json`（需开启 Actions 读写权限）。refresh_token 会轮换，请只在一处维护该账号的续期。
+
+</details>
+
+#### Loomy 快速部署
+
+<details>
+<summary>🐱 Loomy（点击展开）</summary>
+
+**1. 获取凭据**
+
+在 Loomy（讯飞）官方客户端登录后取得访问令牌。`LOOMY_ACCOUNTS` 为 JSON 数组：
+
+```json
+[
+  {"access_token": "账号1的access_token", "userid": "账号1的用户ID", "expires_at": "毫秒时间戳", "nickname": "可选备注"}
+]
+```
+
+**2. 每日额度**
+
+`Loomy Daily`（`.github/workflows/loomy.yml`）每天北京时间 08:10、20:10 调用 `POST https://loomyad.xunfei.cn/api/v1/points/first-login` 初始化当日赠送额度；服务端返回 `alreadyProcessed: true` 表示今日已初始化。Loomy 凭据没有 refresh_token，脚本会先检查 `expires_at`，过期会提示重新登录；更新凭据时同步修改 Secret。
+
+</details>
+
+#### 秒悟 meoo-web 快速部署
+
+<details>
+<summary>✨ 秒悟（点击展开）</summary>
+
+**1. 获取 Cookie**
+
+在浏览器登录 [秒悟](https://meoo.com/) 后，从 `meoo.com` 的请求头中复制完整的 `Cookie`。`MEOO_WEB_ACCOUNTS` 为 JSON 数组：
+
+```json
+[
+  {"nickname": "账号1备注", "user_id": "可选", "cookie": "账号1的完整Cookie"}
+]
+```
+
+**2. 每日登录奖励**
+
+秒悟没有签到接口，每日积分在账号当天首次以登录态访问网页端时发放。`Meoo Web Daily`（`.github/workflows/meoo-web.yml`）每天北京时间 08:15、20:15 携带 Cookie 调用 `GET https://meoo.com/api/v1/user/me`，从 `data.entitlementInit` 读取发放结果：`dailyLoginGranted=true` 记为本次发放并输出积分数与余额，`dailyLoginSkipReason=ALREADY_GRANTED_TODAY` 记为今日已发放；HTTP 401/403、返回网页而非接口 JSON、或缺少 `entitlementInit` 时报错。Cookie 只保存在 Secret 中，脚本不回写任何文件。
+
 </details>
 
 ### 3. 配置 GitHub Secrets
@@ -1999,6 +2080,9 @@ JSON 格式示例（单账号保留一个对象）：
 | Qoder CN | `QODER_REFRESH_TOKEN` | 首次配置输出的完整一行 |
 | TRAE CN | `TRAE_ACCOUNTS` | 首次配置输出的 `UID:AT:RT:DeviceID:ReqSource` |
 | 华为云码道 | `CODEARTS_ACCOUNTS` | JSON 数组，格式见下方示例 |
+| MiniMax Code | `MINIMAX_ACCOUNTS` | JSON 数组，字段 `access_token` / `refresh_token` / `expires_at` 等，见下方说明 |
+| Loomy | `LOOMY_ACCOUNTS` | JSON 数组，字段 `access_token` / `expires_at` |
+| 秒悟 meoo-web | `MEOO_WEB_ACCOUNTS` | JSON 数组，字段 `cookie`（可附 `nickname` / `user_id`） |
 
 ```json
 [
@@ -2008,6 +2092,8 @@ JSON 格式示例（单账号保留一个对象）：
 ```
 
 仅配置需要使用的平台；华为云码道单账号时保留一个对象即可。请使用实际授权结果替换占位符。
+
+MiniMax Code、Loomy、秒悟的 Secret 均为 JSON 数组，示例见各平台「快速部署」小节。`QODER_REFRESH_TOKEN` 也支持 `账号标识:AT:RT:machine_id` 四段格式（`machine_id` 可省略）；华为云码道的 `CODEARTS_ACCOUNTS` 除长期 AK/SK 外，也接受插件导出的 OAuth 临时凭据对象。
 
 ### 4. 允许 Actions 保存新 Token
 
@@ -2050,6 +2136,9 @@ Settings
 | Qoder CN | 08:05、20:05 |
 | TRAE CN | 08:10、20:10 |
 | 华为云码道 | 08:15、20:15 |
+| MiniMax Code | 08:05、20:05 |
+| Loomy | 08:10、20:10 |
+| 秒悟 meoo-web | 08:15、20:15 |
 
 ## 执行原理
 
@@ -2069,7 +2158,7 @@ flowchart TD
     G --> H
 ```
 
-WorkBuddy（含国际版 WorkBuddy AI，共用 `platforms/workbuddy/` 代码并通过环境变量切换站点）、Qoder CN、TRAE CN 按各自授权规则维护凭证；码道使用正式签发的长期 AK/SK。所有平台独立运行。
+WorkBuddy（含国际版 WorkBuddy AI，共用 `platforms/workbuddy/` 代码并通过环境变量切换站点）、Qoder CN、TRAE CN、MiniMax Code 与码道（OAuth 模式）按各自授权规则维护凭证，其中 MiniMax Code 与码道 OAuth 会把续期后的凭据写回私有仓库状态文件；Loomy 凭据无 refresh_token，过期后提示重新登录；秒悟使用 Cookie 登录态，不写回状态；码道长期 AK/SK 模式不续期。所有平台独立运行。
 
 </details>
 
@@ -2084,7 +2173,11 @@ Daily-Auto/
 │   ├── workbuddy/
 │   ├── qoder-cn/
 │   ├── trae-cn/
-│   └── codearts/
+│   ├── codearts/
+│   ├── minimax/
+│   ├── loomy/
+│   └── meoo-web/
+├── tests/                 # 离线回归测试（python -m unittest discover -s tests）
 ├── README.md
 └── LICENSE
 ```
@@ -2092,9 +2185,9 @@ Daily-Auto/
 ## 常见问题
 
 <details>
-<summary>是否需要同时配置四个平台？</summary>
+<summary>是否需要同时配置所有平台？</summary>
 
-不需要。请根据实际需求选择平台，未来整合版将让未配置的平台安全跳过。
+不需要。请根据实际需求选择平台，未配置的平台会自动跳过。
 
 </details>
 

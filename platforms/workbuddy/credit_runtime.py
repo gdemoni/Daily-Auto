@@ -31,7 +31,22 @@ def api(session, path, payload=None):
         response = session.get(BASE + path, timeout=25)
     else:
         response = session.post(BASE + path, json=payload, timeout=25)
-    result = response.json()
+    try:
+        result = response.json()
+    except ValueError:
+        # The gateway (APISIX) answers an expired/revoked session with an HTML
+        # 401 page instead of JSON. Surface a readable cause instead of a bare
+        # JSONDecodeError so the workflow log shows what actually happened.
+        content_type = response.headers.get("Content-Type", "")
+        kind = content_type.split(";")[0] or "non-JSON"
+        if response.status_code in (401, 403):
+            raise RuntimeError(
+                "HTTP %d %s response: session expired or revoked; refresh the token or sign in again"
+                % (response.status_code, kind)
+            ) from None
+        raise RuntimeError(
+            "HTTP %d non-JSON response (%s)" % (response.status_code, kind)
+        ) from None
     if not isinstance(result, dict):
         raise ValueError("invalid response")
     # The service also uses HTTP 400/403/409 for expected business outcomes,
@@ -142,7 +157,20 @@ def sign_in(session):
     return reward(result, "credit")
 
 
+def has_active_buddy(session):
+    """Travel needs an active Buddy. Accounts without one get HTTP 403
+    "no active buddy" from /travel/depart while /travel/status still says idle."""
+    result = api(session, "/v2/activity/growth/buddy/visible")
+    visible = result.get("data") if isinstance(result.get("data"), dict) else {}
+    if result.get("code") not in (0, 200, None):
+        # Visibility endpoint failed: fall through and let travel/status decide.
+        return None
+    return visible.get("has_buddy") is not False and visible.get("buddy_visible") is not False
+
+
 def travel(session):
+    if has_active_buddy(session) is False:
+        return {"status": "skipped", "credits": "0", "reason": "no active buddy"}
     status = data(api(session, "/v2/activity/growth/buddy/travel/status"))
     if status.get("state") == "arrived":
         return reward(api(session, "/v2/activity/growth/buddy/travel/claim", {}), "reward_credit")
@@ -150,9 +178,16 @@ def travel(session):
         return {"status": "waiting", "credits": "0"}
     if status.get("state") != "idle":
         return {"status": "skipped", "credits": "0"}
+    if status.get("buddy_id") in (0, None):
+        # Idle with buddy_id 0 means no active Buddy is assigned to travel.
+        return {"status": "skipped", "credits": "0", "reason": "no active buddy"}
     locations = data(api(session, "/v2/activity/growth/buddy/travel/config")).get("locations") or []
     if locations and isinstance(locations[0], dict) and locations[0].get("id"):
-        data(api(session, "/v2/activity/growth/buddy/travel/depart", {"location_id": locations[0]["id"]}))
+        result = api(session, "/v2/activity/growth/buddy/travel/depart", {"location_id": locations[0]["id"]})
+        if result.get("code") in (400, 403, 409) and "buddy" in str(result.get("msg", "")).lower():
+            # Buddy disappeared between status and depart (or visibility was stale).
+            return {"status": "skipped", "credits": "0", "reason": "no active buddy"}
+        data(result)
         return {"status": "departed", "credits": "0"}
     return {"status": "skipped", "credits": "0"}
 
@@ -227,10 +262,10 @@ def run_cycle(session, index, log, query_only=False):
             try:
                 value = operation(session)
             except Exception as exc:
-                value = {"status": "failed", "credits": "未知", "error": type(exc).__name__}
+                value = {"status": "failed", "credits": "未知", "error": type(exc).__name__, "detail": str(exc)[:200]}
             report["operations"].append({"name": name, **value})
             log("%s：%s，本次积分 %s%s" % (name, value["status"], value.get("credits", "未知"),
-                "，错误类型 " + value["error"] if "error" in value else ""))
+                "，错误原因 " + value["detail"] if value.get("detail") else ""))
     report["after"] = balance(session)
     before, after = number(report["before"]["remaining"]), number(report["after"]["remaining"])
     report["delta"] = display(after - before) if before is not None and after is not None else "未知"

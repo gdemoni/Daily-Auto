@@ -7,12 +7,16 @@ on:
         description: "仅查询签到状态，不领取积分"
         type: boolean
         default: false
+      force_refresh:
+        description: "强制执行一次 OAuth 续期（验证 DPoP 刷新与令牌回写）"
+        type: boolean
+        default: false
   schedule:
     - cron: "15 0 * * *"
     - cron: "15 12 * * *"
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: codearts-daily
@@ -25,8 +29,6 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
-        with:
-          persist-credentials: false
       - uses: actions/setup-python@v6
         with:
           python-version: "3.11"
@@ -34,6 +36,8 @@ jobs:
         env:
           CODEARTS_ACCOUNTS: ${{ secrets.CODEARTS_ACCOUNTS }}
           CODEARTS_STATUS_ONLY: ${{ inputs.status_only }}
+          CODEARTS_PRIVATE_REPO: "true"
+          CODEARTS_FORCE_REFRESH: ${{ inputs.force_refresh }}
         run: |
           if [ -z "$CODEARTS_ACCOUNTS" ]; then
             echo "No account configured; skipping."

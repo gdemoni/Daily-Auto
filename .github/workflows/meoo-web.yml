@@ -1,0 +1,38 @@
+name: Meoo Web Daily
+
+on:
+  workflow_dispatch:
+  schedule:
+    # UTC: Beijing 08:15 and 20:15; the grant is issued on first authenticated /me call of the day
+    - cron: "15 0 * * *"
+    - cron: "15 12 * * *"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: meoo-web-daily
+  cancel-in-progress: false
+
+jobs:
+  run:
+    if: github.event.repository.private == true
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - name: Daily login grant
+        env:
+          MEOO_WEB_ACCOUNTS: ${{ secrets.MEOO_WEB_ACCOUNTS }}
+          MEOO_WEB_PRIVATE_REPO: "true"
+        run: |
+          if [ -z "$MEOO_WEB_ACCOUNTS" ]; then
+            echo "No account configured; skipping."
+            exit 0
+          fi
+          python platforms/meoo-web/daily.py

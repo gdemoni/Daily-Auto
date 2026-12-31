@@ -13,7 +13,7 @@ jobs:
   checkin:
     if: github.event.repository.private == true
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
@@ -23,6 +23,8 @@ jobs:
         env:
           TRAE_ACCOUNTS: ${{ secrets.TRAE_ACCOUNTS }}
           TRAE_PRIVATE_REPO: "true"
+          # Wall-clock retry budget for transient 9074/9095 throttling (fits 30m timeout).
+          TRAE_RETRY_BUDGET_SEC: "1200"
         run: |
           if [ -z "$TRAE_ACCOUNTS" ] && [ ! -s trae_refresh_tokens.json ]; then
             echo "No account configured; skipping."

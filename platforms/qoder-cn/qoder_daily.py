@@ -61,8 +61,10 @@ def value(reply, fields):
     return next((reply[k] for k in fields if isinstance(reply.get(k), str) and reply[k] and not any(c.isspace() for c in reply[k])), None)
 
 def refresh(account, persist):
-    reply = payload(request("POST", "/api/v1/deviceToken/refresh", None,
-                            {"refresh_token": account["refresh_token"]}))
+    body = {"refresh_token": account["refresh_token"]}
+    if isinstance(account.get("machine_id"), str) and account["machine_id"]:
+        body["machine_id"] = account["machine_id"]
+    reply = payload(request("POST", "/api/v1/deviceToken/refresh", None, body))
     if not isinstance(reply, dict):
         raise ApiError("unexpected OAuth refresh response")
     at = value(reply, ("accessToken", "access_token", "token", "device_token", "deviceToken"))
@@ -109,8 +111,8 @@ def validate_accounts(state):
     if not isinstance(state, dict) or not state:
         raise StateError("Token JSON must contain at least one account.")
     for phone, account in state.items():
-        if not re.fullmatch(r"\+?[0-9]{5,20}", phone) or not isinstance(account, dict):
-            raise StateError("Invalid phone or token record.")
+        if not isinstance(phone, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.+-]{0,63}", phone) or not isinstance(account, dict):
+            raise StateError("Invalid account identifier or token record.")
         at, rt = account.get("access_token"), account.get("refresh_token")
         if not isinstance(at, str) or not at.startswith("dt-") or not isinstance(rt, str) or not rt.startswith("drt-") or any(c.isspace() for c in at+rt):
             raise StateError("Invalid device OAuth AT/RT format.")
@@ -129,12 +131,14 @@ def load_accounts():
         if not line.strip():
             continue
         parts = line.strip().split(":")
-        if len(parts) != 3:
-            raise StateError("Expected phone:AT:RT per line.")
-        phone, at, rt = parts
-        if phone in state:
-            raise StateError("Duplicate phone number.")
-        state[phone] = {"access_token": at, "refresh_token": rt}
+        if len(parts) not in (3, 4):
+            raise StateError("Expected account:AT:RT[:machine_id] per line.")
+        account_id, at, rt = parts[:3]
+        if account_id in state:
+            raise StateError("Duplicate account identifier.")
+        state[account_id] = {"access_token": at, "refresh_token": rt}
+        if len(parts) == 4 and parts[3]:
+            state[account_id]["machine_id"] = parts[3]
     return validate_accounts(state)
 
 def campaigns(token):
@@ -144,6 +148,13 @@ def campaigns(token):
     if not isinstance(reply, list):
         raise ApiError("unexpected campaign response")
     return reply
+
+def usage(token):
+    reply = payload(request("GET", "/sash/api/v2/me/usage", token))
+    if isinstance(reply, dict) and isinstance(reply.get("qoderUsage"), dict):
+        return reply["qoderUsage"]
+    return {}
+
 
 def campaign_state(item):
     """Interpret server-supplied status without inferring task completion."""
@@ -214,6 +225,12 @@ def run_account(account, persist):
     claimed = already = failed = 0
     available = [item for item in available if isinstance(item, dict) and is_daily_checkin(item)]
     if not available:
+        # Same rule as the plugin's qoder-checkin.js: no CLAIM_BENEFIT activity and the
+        # account is on the free trial edition -> not eligible since 2026-11-19.
+        info = usage(token)
+        if info.get("userType") == "personal_standard":
+            print("No daily campaign and account is personal_standard (free trial edition): ineligible for the daily grant; not a failure.")
+            return True
         print("Daily 100 Credits campaign not found; nothing submitted.")
         return False
     counts = {}
